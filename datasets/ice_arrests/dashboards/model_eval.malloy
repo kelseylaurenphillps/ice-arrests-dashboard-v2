@@ -12,7 +12,8 @@ query: model_eval is arrests -> {
   where:
     area ~ $AREA,
     citizenship ~ $COUNTRIES,
-    criminality ~ $CRIMINALITY
+    criminality ~ $CRIMINALITY,
+    age_group ~ $AGE_GROUP
   # colspan=1
   aggregate:
     eval_count, base_rate,
@@ -54,5 +55,17 @@ query: model_eval is arrests -> {
         # percent
         recall_gap is model_b_recall - model_a_recall
       order_by: arrest_year
+    }
+    #" Top 10 areas of responsibility by evaluation-set size: final-order share and recall
+    top_areas_eval is {
+      group_by: area
+      aggregate:
+        eval_count, eval_departed_count, base_rate,
+        pct_final_order,
+        model_a_recall, model_b_recall,
+        # percent
+        recall_gap is model_b_recall - model_a_recall
+      order_by: eval_count desc
+      limit: 10
     }
 }

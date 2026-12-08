@@ -263,26 +263,34 @@ given:
   ARREST_METHOD :: filter<string> is f''
   # label="Criminality" control=select suggest { query=criminality_suggest dimension=criminality }
   CRIMINALITY :: filter<string> is f''
+  # label="Age group" control=select suggest { query=age_group_suggest dimension=age_group }
+  AGE_GROUP :: filter<string> is f''
 
 // Menu options. Each list narrows when the OTHER menus are set.
 query: country_suggest is arrests -> {
-  where: area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
+  where: area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY, age_group ~ $AGE_GROUP
   group_by: citizenship
   aggregate: arrest_count
   limit: 500
 }
 query: area_suggest is arrests -> {
-  where: citizenship ~ $COUNTRIES, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
+  where: citizenship ~ $COUNTRIES, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY, age_group ~ $AGE_GROUP
   group_by: area
   aggregate: arrest_count
 }
 query: method_suggest is arrests -> {
-  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY, age_group ~ $AGE_GROUP
   group_by: arrest_method
   aggregate: arrest_count
 }
 query: criminality_suggest is arrests -> {
-  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, age_group ~ $AGE_GROUP
   group_by: criminality
   aggregate: arrest_count
+}
+query: age_group_suggest is arrests -> {
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
+  group_by: age_group
+  aggregate: arrest_count
+  order_by: age_group
 }
