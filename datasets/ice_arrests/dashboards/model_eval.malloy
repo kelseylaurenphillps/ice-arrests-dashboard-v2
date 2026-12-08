@@ -1,0 +1,58 @@
+##! experimental.givens
+import "../arrests.malloy"
+
+// Model A (final order) vs. Model B (final order OR custodial arrest), for a
+// legal-aid organization deciding which flag to use to prioritize people.
+// Every metric is an existing arrests.malloy measure; the only new arithmetic
+// here is B-minus-A differences between those measures.
+
+#" Which model should a legal-aid organization use to prioritize arrested people? Model A (final order) vs. Model B (final order OR custodial arrest), evaluation set only.
+# artifact { title="Model A vs. Model B: who to prioritize for legal help" } dashboard { columns=6 }
+query: model_eval is arrests -> {
+  where:
+    area ~ $AREA,
+    citizenship ~ $COUNTRIES,
+    criminality ~ $CRIMINALITY
+  # colspan=1
+  aggregate:
+    eval_count, base_rate,
+    model_a_precision, model_b_precision,
+    # percent
+    precision_gap is model_b_precision - model_a_precision
+    model_a_recall, model_b_recall,
+    # percent
+    recall_gap is model_b_recall - model_a_recall
+    model_a_f1, model_b_f1,
+    # number="+0.000;-0.000"
+    f1_gap is model_b_f1 - model_a_f1
+    model_a_missed, model_b_missed,
+    # number="+#,##0;-#,##0"
+    missed_gap is model_b_missed - model_a_missed
+  # colspan=3
+  nest:
+    # break
+    #" Recall and precision by criminality, sorted by Model B's recall gain
+    by_criminality is {
+      group_by: criminality
+      aggregate:
+        eval_count, base_rate,
+        model_a_recall, model_b_recall,
+        # percent
+        recall_gap is model_b_recall - model_a_recall
+        model_a_precision, model_b_precision,
+        # percent
+        precision_gap is model_b_precision - model_a_precision
+      order_by: recall_gap desc
+    }
+    #" Recall by arrest year (evaluation years)
+    recall_by_year is {
+      where: in_eval
+      group_by: arrest_year
+      aggregate:
+        eval_count, base_rate,
+        model_a_recall, model_b_recall,
+        # percent
+        recall_gap is model_b_recall - model_a_recall
+      order_by: arrest_year
+    }
+}

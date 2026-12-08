@@ -261,21 +261,28 @@ given:
   AREA :: filter<string> is f''
   # label="Arrest method" control=select suggest { query=method_suggest dimension=arrest_method }
   ARREST_METHOD :: filter<string> is f''
+  # label="Criminality" control=select suggest { query=criminality_suggest dimension=criminality }
+  CRIMINALITY :: filter<string> is f''
 
 // Menu options. Each list narrows when the OTHER menus are set.
 query: country_suggest is arrests -> {
-  where: area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  where: area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
   group_by: citizenship
   aggregate: arrest_count
   limit: 500
 }
 query: area_suggest is arrests -> {
-  where: citizenship ~ $COUNTRIES, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  where: citizenship ~ $COUNTRIES, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
   group_by: area
   aggregate: arrest_count
 }
 query: method_suggest is arrests -> {
-  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrested_at ~ $ARREST_DATES
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrested_at ~ $ARREST_DATES, criminality ~ $CRIMINALITY
   group_by: arrest_method
+  aggregate: arrest_count
+}
+query: criminality_suggest is arrests -> {
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  group_by: criminality
   aggregate: arrest_count
 }
