@@ -67,6 +67,16 @@ const css = `
 .me .gap b { font-variant-numeric: tabular-nums; }
 .me .bench { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
 .me .explain { font-size: 12px; line-height: 1.4; color: var(--ink); margin: 8px 0 0; padding-top: 8px; border-top: 1px dashed var(--edge); }
+.me .tradeoff { border: 1px solid var(--edge); border-radius: var(--dash-radius, 8px); margin: 0 0 14px; padding: 10px 14px 10px 20px;
+                font-size: 13.5px; line-height: 1.5;
+                /* left edge: Model A gray over Model B blue */
+                background: linear-gradient(#8a8a8a, #8a8a8a) left top / 5px 50% no-repeat,
+                            linear-gradient(#257de0, #257de0) left bottom / 5px 50% no-repeat,
+                            var(--surface); }
+.me .tradeoff h3 { font-size: 13px; margin: 0 0 4px; }
+.me .tradeoff p { margin: 0; }
+.me .tradeoff .m { font-weight: 600; white-space: nowrap; }
+.me .tradeoff b { font-variant-numeric: tabular-nums; }
 .me .charts { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
 .me .charts .card h2, .me .wide h2 { font-size: 15px; margin: 0 0 4px; }
 .me .wide { margin-top: 16px; }
@@ -84,6 +94,44 @@ const css = `
 
 function Swatch({ color }) {
   return <span className="sw" style={{ background: color }} />;
+}
+
+// A model's name with its color swatch (Model A gray, Model B blue).
+function M({ m }) {
+  return <span className="m"><Swatch color={m === "A" ? A_COLOR : B_COLOR} />Model {m}</span>;
+}
+
+// "Which mistake costs more?": states both kinds of mistake side by side, from
+// the filtered numbers, so a reader weighs the trade-off rather than picking the
+// model with the bigger headline number. Neutral: no recommendation.
+function Tradeoff({ r }) {
+  const pa = r.model_a_precision, pb = r.model_b_precision;
+  const ma = r.model_a_missed, mb = r.model_b_missed;
+  if (pa == null || pb == null || ma == null || mb == null) return null;
+  const precise = Math.abs(pa - pb) < 0.0005 ? null : pa > pb ? "A" : "B"; // whose flags are right more often
+  const other = precise === "A" ? "B" : "A";
+  const fewerMisses = ma === mb ? null : ma < mb ? "A" : "B";
+  const p = (m) => pct(m === "A" ? pa : pb);
+  const miss = (m) => int(m === "A" ? ma : mb);
+
+  let facts;
+  if (!precise) {
+    facts = <>Both models' flags are right about equally often (<M m="A" /> <b>{pct(pa)}</b>, <M m="B" /> <b>{pct(pb)}</b>); <M m="A" /> misses <b>{int(ma)}</b> people who are later removed and <M m="B" /> misses <b>{int(mb)}</b>.</>;
+  } else if (fewerMisses === precise) {
+    facts = <><M m={precise} />'s flags are right more often (<b>{p(precise)}</b> vs. <b>{p(other)}</b>) and it also misses fewer people who are later removed (<b>{miss(precise)}</b> vs. <b>{miss(other)}</b>), so for this selection there is no trade-off.</>;
+  } else {
+    facts = <><M m={precise} />'s flags are right more often (<b>{p(precise)}</b> vs. <b>{p(other)}</b>), but it misses <b>{miss(precise)}</b> people who are later removed; <M m={other} /> misses <b>{miss(other)}</b>.</>;
+  }
+  return (
+    <div className="tradeoff" role="note">
+      <h3>Which mistake costs more?</h3>
+      <p>
+        {facts}{" "}
+        For a legal-aid office, a wrong flag spends time on someone who is not later removed; a missed person may
+        never get a lawyer.
+      </p>
+    </div>
+  );
 }
 
 function Kpi({ title, def, a, b, gapText, gapNote, bench, sentence }) {
@@ -418,6 +466,8 @@ export default function Dashboard({ dashboard, givens }) {
             <span><Swatch color={A_COLOR} />Model A — final order</span>
             <span><Swatch color={B_COLOR} />Model B — final order or custodial arrest</span>
           </div>
+
+          {r.eval_count > 0 && <Tradeoff r={r} />}
 
           <div className="kpis">
             <Kpi
