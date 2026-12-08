@@ -1,0 +1,16 @@
+##! experimental.givens
+import "../arrests.malloy"
+
+#" ICE arrests over time, by country of citizenship and by area of responsibility.
+# artifact { title="ICE Arrests" } dashboard { columns=6 }
+query: overview is arrests -> {
+  where:
+    arrested_at ~ $ARREST_DATES,
+    citizenship ~ $COUNTRIES,
+    area ~ $AREA,
+    arrest_method ~ $ARREST_METHOD
+  # colspan=2
+  aggregate: arrest_count, pct_final_order, pct_departed, avg_age
+  # colspan=3
+  nest: by_month, top_countries, top_areas
+}

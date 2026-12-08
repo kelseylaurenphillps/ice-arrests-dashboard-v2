@@ -1,0 +1,7 @@
+##! experimental.givens
+##! experimental.access_modifiers
+import "arrests.malloy"
+
+run: arrests -> model_scorecard
+
+run: arrests -> models_by_criminality

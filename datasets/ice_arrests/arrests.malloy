@@ -1,0 +1,281 @@
+##! experimental.givens
+##! experimental.access_modifiers
+
+// Raw table. Not exported: people query `arrests` below instead.
+source: arrests_table is duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet')
+
+#" ICE arrests (one row per arrest, duplicates removed) with two models that predict which arrested people will be removed from the U.S.
+#(agent) One row = one ICE administrative arrest of one person. Duplicates are already removed; never filter on duplicate_drop_row yourself.
+#(agent) "Removed" means departed or was removed from the U.S. (is_departed). Use pct_departed for all arrests and base_rate for the evaluation set; never compute your own.
+#(agent) Model A flags arrests where the person already had a final order of removal. Model B flags arrests with a final order OR a custodial arrest. For precision, recall, F1, lift and missed counts, always use the model_a_* and model_b_* measures.
+#(agent) Model measures only count the evaluation set (in_eval): arrests before 2026-01-01 that have a final-order value. Recent arrests are left out because their outcome is not known yet.
+source: arrests is arrests_table include {
+  public: *
+  internal:
+    duplicate_drop_row, final_order_yes_no, departed_date, gender,
+    apprehension_state_filled_in, citizenship_country, apprehension_method_simple,
+    apprehension_date_time, age_at_apprehension_approximate, apprehension_aor,
+    apprehension_criminality
+} extend {
+  where: duplicate_drop_row = false
+
+  dimension:
+    #" State where the arrest happened (filled in by the Deportation Data Project when ICE left it blank)
+    state is apprehension_state_filled_in
+    #" Country of citizenship of the person arrested
+    citizenship is citizenship_country
+    #" How ICE made the arrest: 'Custodial Arrest' (picked up from a jail or prison) or 'At-Large Arrest' (in the community)
+    arrest_method is apprehension_method_simple
+    #" Date and time of the arrest
+    arrested_at is apprehension_date_time
+    #" Approximate age at arrest, calculated from birth year
+    age is age_at_apprehension_approximate
+    #" ICE area of responsibility (regional field office) that made the arrest
+    area is apprehension_aor
+    #" ICE criminality category: '1 Convicted Criminal', '2 Pending Criminal Charges' or '3 Other Immigration Violator'
+    criminality is apprehension_criminality
+
+    #" True if the person already had a final order of removal (final_order_yes_no = 'YES')
+    is_final_order is final_order_yes_no = 'YES'
+    #" True if the person later departed or was removed from the U.S. (departed_date is not empty)
+    is_departed is departed_date is not null
+    #" True if gender is recorded as 'Female'
+    is_female is gender = 'Female'
+    #" True if the arrest was a custodial arrest (arrest_method = 'Custodial Arrest')
+    is_custodial is arrest_method = 'Custodial Arrest'
+
+    #" True if the arrest is in the model evaluation set: arrested before 2026-01-01 AND final-order value is not missing
+    in_eval is arrested_at < @2026 and final_order_yes_no is not null
+    #" Model A (baseline) flag: true if the person already had a final order of removal
+    flag_a is is_final_order
+    #" Model B (challenger) flag: true if the person had a final order OR was a custodial arrest
+    flag_b is is_final_order or is_custodial
+
+    #" Age bucket: Under 18, 18-29, 30-44, 45-59, 60+, or Unknown if age is missing
+    age_group is
+      pick 'Unknown' when age is null
+      pick 'Under 18' when age < 18
+      pick '18-29' when age < 30
+      pick '30-44' when age < 45
+      pick '45-59' when age < 60
+      else '60+'
+
+    #" Year of the arrest
+    arrest_year is arrested_at.year
+    #" Month of the arrest
+    arrest_month is arrested_at.month
+
+  measure:
+    #" Number of arrests (rows, after removing duplicates)
+    # number="#,##0"
+    arrest_count is count()
+    #" Arrests of people who already had a final order of removal
+    # number="#,##0"
+    final_order_count is count() { where: is_final_order }
+    #" Arrests of people who later departed or were removed
+    # number="#,##0"
+    departed_count is count() { where: is_departed }
+    #" Arrests of women
+    # number="#,##0"
+    female_count is count() { where: is_female }
+    #" Average approximate age at arrest
+    # number="0.0"
+    avg_age is avg(age)
+
+    #" Share of ALL arrests where the person already had a final removal order = final_order_count / arrest_count
+    # percent
+    pct_final_order is final_order_count / arrest_count
+    #" Share of ALL arrests where the person later departed or was removed = departed_count / arrest_count
+    # percent
+    pct_departed is departed_count / arrest_count
+    #" Share of arrests that were of women = female_count / arrest_count
+    # percent
+    pct_female is female_count / arrest_count
+
+    #" This group's share of all arrests in the result = arrest_count / all(arrest_count)
+    # percent
+    share_of_arrests is arrest_count / all(arrest_count)
+    #" Arrests that happened in Texas
+    # number="#,##0"
+    texas_count is arrest_count { where: state = 'TEXAS' }
+    #" This group's share of all Texas arrests = texas_count / all(texas_count)
+    # percent
+    texas_share is texas_count / all(texas_count)
+    #" Texas share ÷ national share. Above 1.0 = over-represented in Texas (2.0 = twice as common)
+    # number="0.0"
+    over_index is texas_share / share_of_arrests
+
+    // ---- Model evaluation (evaluation set only) ----
+    #" Arrests in the evaluation set (before 2026-01-01, final-order value not missing)
+    # number="#,##0"
+    eval_count is count() { where: in_eval }
+    #" Evaluation-set arrests where the person departed or was removed
+    # number="#,##0"
+    eval_departed_count is count() { where: in_eval and is_departed }
+    #" Removal rate in the evaluation set = eval_departed_count / eval_count. The benchmark for lift.
+    # percent
+    base_rate is eval_departed_count / eval_count
+
+    #" Evaluation-set arrests flagged by Model A (final order)
+    # number="#,##0"
+    model_a_flagged is count() { where: in_eval and flag_a }
+    #" Evaluation-set arrests flagged by Model A that were removed (true positives)
+    # number="#,##0"
+    model_a_caught is count() { where: in_eval and flag_a and is_departed }
+    #" Model A precision = flagged by A and removed ÷ all flagged by A (evaluation set)
+    # percent
+    model_a_precision is model_a_caught / model_a_flagged
+    #" Model A recall = flagged by A and removed ÷ all removed (evaluation set)
+    # percent
+    model_a_recall is model_a_caught / eval_departed_count
+    #" Model A F1 = 2 × precision × recall ÷ (precision + recall)
+    # number="0.000"
+    model_a_f1 is 2 * model_a_precision * model_a_recall / (model_a_precision + model_a_recall)
+    #" Model A lift = precision ÷ base_rate (1.0 = no better than random)
+    # number="0.00"
+    model_a_lift is model_a_precision / base_rate
+    #" People removed but NOT flagged by Model A (false negatives, evaluation set)
+    # number="#,##0"
+    model_a_missed is eval_departed_count - model_a_caught
+
+    #" Evaluation-set arrests flagged by Model B (final order OR custodial)
+    # number="#,##0"
+    model_b_flagged is count() { where: in_eval and flag_b }
+    #" Evaluation-set arrests flagged by Model B that were removed (true positives)
+    # number="#,##0"
+    model_b_caught is count() { where: in_eval and flag_b and is_departed }
+    #" Model B precision = flagged by B and removed ÷ all flagged by B (evaluation set)
+    # percent
+    model_b_precision is model_b_caught / model_b_flagged
+    #" Model B recall = flagged by B and removed ÷ all removed (evaluation set)
+    # percent
+    model_b_recall is model_b_caught / eval_departed_count
+    #" Model B F1 = 2 × precision × recall ÷ (precision + recall)
+    # number="0.000"
+    model_b_f1 is 2 * model_b_precision * model_b_recall / (model_b_precision + model_b_recall)
+    #" Model B lift = precision ÷ base_rate (1.0 = no better than random)
+    # number="0.00"
+    model_b_lift is model_b_precision / base_rate
+    #" People removed but NOT flagged by Model B (false negatives, evaluation set)
+    # number="#,##0"
+    model_b_missed is eval_departed_count - model_b_caught
+
+  view:
+    #" Arrests per year
+    # line_chart
+    by_year is {
+      group_by: arrest_year
+      aggregate: arrest_count
+      order_by: arrest_year
+    }
+
+    #" Arrests per month
+    # line_chart
+    by_month is {
+      group_by: arrest_month
+      aggregate: arrest_count
+      order_by: arrest_month
+    }
+
+    #" Top 10 states by number of arrests
+    # bar_chart
+    top_states is {
+      group_by: state
+      aggregate: arrest_count
+      order_by: arrest_count desc
+      limit: 10
+    }
+
+    #" Top 10 citizenship countries by number of arrests
+    # bar_chart
+    top_countries is {
+      group_by: citizenship
+      aggregate: arrest_count
+      order_by: arrest_count desc
+      limit: 10
+    }
+
+    #" Top 10 ICE areas of responsibility by number of arrests
+    # bar_chart
+    top_areas is {
+      group_by: area
+      aggregate: arrest_count
+      order_by: arrest_count desc
+      limit: 10
+    }
+
+    #" Arrests by age group
+    # bar_chart
+    by_age_group is {
+      group_by: age_group
+      aggregate: arrest_count
+      order_by: age_group
+    }
+
+    #" Arrests, final-order rate and departure rate for each arrest method
+    by_method is {
+      group_by: arrest_method
+      aggregate: arrest_count, pct_final_order, pct_departed
+      order_by: arrest_count desc
+    }
+
+    #" Top 5 states, each with its monthly trend and top 5 citizenship countries
+    state_profile is {
+      group_by: state
+      aggregate: arrest_count, pct_final_order, pct_departed
+      nest: by_month, top_countries + { limit: 5 }
+      order_by: arrest_count desc
+      limit: 5
+    }
+
+    #" Model A vs. Model B scorecard: precision, recall, F1, lift and missed removals (evaluation set)
+    model_scorecard is {
+      aggregate:
+        eval_count, base_rate,
+        model_a_precision, model_b_precision,
+        model_a_recall, model_b_recall,
+        model_a_f1, model_b_f1,
+        model_a_lift, model_b_lift,
+        model_a_missed, model_b_missed
+    }
+
+    #" Model A vs. Model B by criminality category: where each model wins or struggles
+    models_by_criminality is {
+      group_by: criminality
+      aggregate:
+        eval_count, base_rate,
+        model_a_precision, model_b_precision,
+        model_a_recall, model_b_recall,
+        model_a_f1, model_b_f1
+      order_by: eval_count desc
+    }
+}
+
+// ---- Dashboard menus ----
+given:
+  # label="Arrest date"
+  ARREST_DATES :: filter<timestamp> is f''
+  # label="Country of citizenship" control=multiselect suggest { query=country_suggest dimension=citizenship }
+  COUNTRIES :: filter<string> is f''
+  # label="Area of responsibility" control=select suggest { query=area_suggest dimension=area }
+  AREA :: filter<string> is f''
+  # label="Arrest method" control=select suggest { query=method_suggest dimension=arrest_method }
+  ARREST_METHOD :: filter<string> is f''
+
+// Menu options. Each list narrows when the OTHER menus are set.
+query: country_suggest is arrests -> {
+  where: area ~ $AREA, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  group_by: citizenship
+  aggregate: arrest_count
+  limit: 500
+}
+query: area_suggest is arrests -> {
+  where: citizenship ~ $COUNTRIES, arrest_method ~ $ARREST_METHOD, arrested_at ~ $ARREST_DATES
+  group_by: area
+  aggregate: arrest_count
+}
+query: method_suggest is arrests -> {
+  where: citizenship ~ $COUNTRIES, area ~ $AREA, arrested_at ~ $ARREST_DATES
+  group_by: arrest_method
+  aggregate: arrest_count
+}

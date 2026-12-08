@@ -1,0 +1,408 @@
+>>>markdown
+Kelsey Phillips -- arrests-latest.parquet -- https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet --- https://huggingface.co/datasets/kelseyphillipss/arrests-latest
+>>>malloy
+
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') -> {
+  group_by: final_order_yes_no, duplicate_drop_row, gender
+  aggregate: n is count()
+}
+>>>markdown
+Q1: How have ice arrests changed year to year, and how many people already had a removal order?
+>>>malloy
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') -> {
+    where: duplicate_drop_row = false
+    group_by: arrest_year is apprehension_date_time.year
+    aggregate:
+        arrests is count()
+        pct_final_order is count() { where: final_order_yes_no = 'YES' } / count() * 100
+        avg_age is avg(age_at_apprehension_approximate)
+    order_by: arrest_year
+}
+>>>markdown
+Q2: Which states have the most arrests?
+>>>malloy
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') ->{
+    where: duplicate_drop_row = false
+    group_by: apprehension_state_filled_in
+    aggregate:
+        arrests is count()
+        pct_final_order is count() { where: final_order_yes_no = 'YES' } / count() * 100
+        avg_age is avg(age_at_apprehension_approximate)
+    order_by: arrests desc
+    limit: 10
+}
+>>>markdown
+Q3: Which citizenship countries are arrested most, and who are they?
+>>>malloy
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') ->{
+    where: duplicate_drop_row = false
+    group_by: citizenship_country
+    aggregate:
+        arrests is count()
+        pct_female is count() { where: gender = 'Female' } / count() * 100
+        avg_age is avg(age_at_apprehension_approximate)
+        pct_departed is count() { where: departed_date is not null } / count() * 100
+    order_by: arrests desc
+    limit: 15
+}
+>>>markdown
+Q4: How do arrests happen, and does the method relate to removal outcomes?
+>>>malloy
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') -> {
+  where: duplicate_drop_row = false
+  group_by: apprehension_method_simple
+  aggregate:
+    arrests is count()
+    pct_final_order is count() { where: final_order_yes_no = 'YES' } / count() * 100
+    pct_departed is count() { where: departed_date is not null } / count() * 100
+  order_by: arrests desc
+}
+>>>markdown
+Q5: Monthly arrest trend, split by threat level
+>>>malloy
+run: duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') -> {
+  where: duplicate_drop_row = false
+  group_by:
+    arrest_month is apprehension_date_time.month
+    case_threat_level
+  aggregate:
+    arrests is count()
+    avg_age is avg(age_at_apprehension_approximate)
+  order_by: arrest_month
+}
+>>>markdown
+Refactoring the meaures:
+
+Create a source called arrests that extends the raw table. Inside it I define measures, which are named calculations. I can reuse in any query instead pf retyping the formula.
+>>>markdown
+**Counts:** 'arrest_count' replaces count() 
+**Filtered measures:** final_order_count, departed_count, and female_count each count only the rows that match a condition, using count() {where: ... }.
+**Average:** avg_age replaces avg(age_at_apprehension)
+**Measures built from other measures:** pct final order pct departed and pct female\ divide a filtered count by arrest count. Because they reuse measures, the logic for what counts as a final order lives im only one place.
+>>>markdown
+Naming: i follow a consistent pattern: x_count for ounts, avg_x for averages and pct_x for percentages.
+>>>markdown
+## The semantic model
+
+This is the final `arrests` source. It holds everything the rest of the notebook uses: renamed columns, `is_` booleans and an age bucket (dimensions), counts, averages and percentages (measures), and saved queries (views). The `#"` lines are descriptions that show up when you hover over a field.
+>>>malloy
+#" ICE arrest records from the Deportation Data Project (FOIA). One row = one ICE administrative arrest of one person. Duplicate records (duplicate_drop_row = true) are excluded.
+source: arrests is duckdb.table('https://huggingface.co/datasets/kelseyphillipss/arrests-latest/resolve/main/arrests-latest.parquet') extend {
+  where: duplicate_drop_row = false
+
+  rename:
+    #" State where the arrest happened (filled in by the Deportation Data Project when ICE left it blank)
+    state is apprehension_state_filled_in
+    #" Country of citizenship of the person arrested
+    citizenship is citizenship_country
+    #" Simplified category for how ICE made the arrest
+    arrest_method is apprehension_method_simple
+    #" Date and time of the arrest
+    arrested_at is apprehension_date_time
+    #" Approximate age at arrest, calculated from birth year
+    age is age_at_apprehension_approximate
+
+  dimension:
+    #" True if the person already had a final order of removal (final_order_yes_no = 'YES')
+    is_final_order is final_order_yes_no = 'YES'
+    #" True if the person later departed or was removed from the U.S. (departed_date is not empty)
+    is_departed is departed_date is not null
+    #" True if gender is recorded as 'Female'
+    is_female is gender = 'Female'
+
+    #" Age bucket: Under 18, 18-29, 30-44, 45-59, 60+, or Unknown if age is missing
+    age_group is
+      pick 'Unknown' when age is null
+      pick 'Under 18' when age < 18
+      pick '18-29' when age < 30
+      pick '30-44' when age < 45
+      pick '45-59' when age < 60
+      else '60+'
+
+    arrest_year is arrested_at.year
+    arrest_month is arrested_at.month
+
+  measure:
+    #" Number of arrests (rows, after removing duplicates)
+    # number="#,##0"
+    arrest_count is count()
+    #" Arrests of people who already had a final order of removal
+    # number="#,##0"
+    final_order_count is count() { where: is_final_order }
+    #" Arrests of people who later departed or were removed
+    # number="#,##0"
+    departed_count is count() { where: is_departed }
+    #" Arrests of women
+    # number="#,##0"
+    female_count is count() { where: is_female }
+    #" Average approximate age at arrest
+    # number="0.0"
+    avg_age is avg(age)
+
+    #" Share of arrests where the person already had a final removal order = final_order_count / arrest_count
+    # percent
+    pct_final_order is final_order_count / arrest_count
+    #" Share of arrests where the person later departed or was removed = departed_count / arrest_count
+    # percent
+    pct_departed is departed_count / arrest_count
+    #" Share of arrests that were of women = female_count / arrest_count
+    # percent
+    pct_female is female_count / arrest_count
+
+    #" This group's share of all arrests in the result = arrest_count / all(arrest_count)
+    # percent
+    share_of_arrests is arrest_count / all(arrest_count)
+    #" Arrests that happened in Texas
+    # number="#,##0"
+    texas_count is arrest_count { where: state = 'TEXAS' }
+    #" This group's share of all Texas arrests = texas_count / all(texas_count)
+    # percent
+    texas_share is texas_count / all(texas_count)
+    #" Texas share ÷ national share. Above 1.0 = over-represented in Texas (2.0 = twice as common)
+    # number="0.0"
+    over_index is texas_share / share_of_arrests
+
+  view:
+    #" Arrests per year
+    # line_chart
+    by_year is {
+      group_by: arrest_year
+      aggregate: arrest_count
+      order_by: arrest_year
+    }
+
+    #" Arrests per month
+    # line_chart
+    by_month is {
+      group_by: arrest_month
+      aggregate: arrest_count
+      order_by: arrest_month
+    }
+
+    #" Top 10 states by number of arrests
+    # bar_chart
+    top_states is {
+      group_by: state
+      aggregate: arrest_count
+      order_by: arrest_count desc
+      limit: 10
+    }
+
+    #" Top 10 citizenship countries by number of arrests
+    # bar_chart
+    top_countries is {
+      group_by: citizenship
+      aggregate: arrest_count
+      order_by: arrest_count desc
+      limit: 10
+    }
+
+    #" Arrests by age group
+    # bar_chart
+    by_age_group is {
+      group_by: age_group
+      aggregate: arrest_count
+      order_by: age_group
+    }
+
+    #" Arrests, final-order rate and departure rate for each arrest method
+    by_method is {
+      group_by: arrest_method
+      aggregate: arrest_count, pct_final_order, pct_departed
+      order_by: arrest_count desc
+    }
+
+    #" Top 5 states, each with its monthly trend and top 5 citizenship countries
+    state_profile is {
+      group_by: state
+      aggregate: arrest_count, pct_final_order, pct_departed
+      nest: by_month, top_countries + { limit: 5 }
+      order_by: arrest_count desc
+      limit: 5
+    }
+}
+>>>markdown
+Q2 again, using the new measures
+>>>malloy
+run: arrests -> {
+    where: duplicate_drop_row = false
+    group_by: state
+    aggregate:
+        arrest_count
+        pct_final_order
+        avg_age
+    order_by: arrest_count desc
+    limit: 10
+}
+>>>markdown
+**Refactoring the dimensions**
+
+Next I add the dimensions to the arrests source. A dimension is a named per-row value that I can group by or filter on, the way measures are named calculations across many rows
+
+- **Duplicate filter:** I moved `where: duplicate_drop_row = false` into the source itself, so every query, view and nest automatically excludes duplicate records.
+>>>markdown
+Renames:
+several column names are long and cryptic, so i will rename
+>>>markdown
+Bucket with pick: Age_group sorts each person's approximate age into ranges with Unknown when the age is missing
+>>>markdown
+Time dimensions: arrest_year and arrest_month replace the .year and .month I kept typing Q1 and Q5
+>>>markdown
+Primary key;
+I did not add a primary_key. No column uniquely identifies a row
+>>>markdown
+**^ the above source query is replaced in lieu of a code here ___**
+>>>markdown
+ Q1 again, using the new dimensions 
+
+ This is the same question as Q1 "How have arrests changed year to year?"
+>>>malloy
+run: arrests -> {
+    where: duplicate_drop_row = false
+    group_by: arrest_year
+    aggregate:
+        arrest_count
+        pct_final_order
+        avg_age
+    order_by: arrest_year
+}
+>>>markdown
+**Checking the results:** the refactored Q1 returns the same years with the same arrest counts, average ages and final-order percentages as the original Q1 (the percentages now show with a % sign instead of being multiplied by 100). Moving the year and the final-order test into dimensions changed where the logic lives, not the answers.
+>>>malloy
+run: arrests -> {
+    where: duplicate_drop_row = false
+    group_by: age_group 
+    aggregate: arrest_count, pct_female
+    order_by: age_group
+}
+>>>malloy
+run: arrests -> { aggregate: rows is count(), people is count(unique_identifier) }
+>>>markdown
+**^ another source change has been made and that will be done in the first source query**
+>>>markdown
+**Refactoring the views**
+
+A view is a saved query inside the source. Each of my views is small: one `group_by`, a few measures, a sort, and a limit where needed. They use only the measures and dimensions defined above, never raw expressions. Chart tags tell the renderer how to draw them:
+
+ `by_year` and `by_month` use `# line_chart`, because they show a trend over time.- `top_states`, `top_countries` and `by_age_group` use `# bar_chart`, because they compare categories.- `by_method` has no chart tag, because it shows three measures side by side, which reads better as a table.
+
+Below, I run each view once to show it works.
+>>>malloy
+run: arrests -> by_year
+>>>malloy
+
+run: arrests -> by_month
+>>>malloy
+run: arrests -> top_states
+>>>malloy
+run: arrests -> top_countries
+>>>malloy
+run: arrests -> by_age_group
+>>>malloy
+run: arrests -> by_method
+>>>markdown
+** Nesting views **
+
+Because views are saved in the source, I can nest them inside other queries. This lets one query show a summary row plus small charts for each group.
+>>>malloy
+run: arrests -> {
+  group_by: arrest_method
+  aggregate: arrest_count, pct_final_order, pct_departed
+  nest: top_countries, by_age_group
+  order_by: arrest_count desc
+}
+>>>markdown
+This profile shows each arrest method with its total arrests, final-order rate and departure rate, plus a bar chart of the top citizenship countries and the age mix for that method. It shows whether different types of arrests catch different groups of people. [Add one thing you notice, e.g. which method has the highest final-order rate.]
+>>>malloy
+run: arrests -> {
+  group_by: state
+  aggregate: arrest_count, pct_female
+  nest:
+    top_3_countries is top_countries + { limit: 3 }
+    female_by_age is by_age_group + { where: is_female }
+  order_by: arrest_count desc
+  limit: 5
+}
+>>>markdown
+For the five states with the most arrests, this shows the three biggest citizenship countries and the age breakdown of women arrested. Both nests reuse existing views: one with `+ { limit: 3 }` and one with `+ { where: is_female }`, so I didn't have to write new views for them. [Add what you notice, e.g. whether the top countries differ by state.]
+>>>malloy
+# dashboard
+run: arrests -> {
+  aggregate: arrest_count, pct_final_order, pct_departed, avg_age
+  nest: by_month, top_states, top_countries, by_age_group
+}
+>>>markdown
+This dashboard puts the key numbers at the top as KPI cards (total arrests, % with a final order, % departed, average age), with four chart tiles below for the monthly trend, top states, top countries and age groups. It gives an overview of the whole dataset on one screen. [Add one headline takeaway.]
+>>>malloy
+run: arrests -> state_profile + { where: is_female }
+>>>markdown
+`state_profile` is saved in the source and itself nests `by_month` and `top_countries`. Here I run it with `where: is_female` to profile arrests of women only: the top five states, their monthly trend, and the top countries of citizenship. [Add how this compares with the overall picture.]
+>>>markdown
+**Using my model**
+>>>markdown
+Now that the model is built, new questions take only a few lines. I used the "Making Data Sing" framework: pair two column types, then apply a move (rescale, contrast or spotlight). For each question I wrote a prediction first, so I could see whether the data surprised me.
+>>>markdown
+**A. How concentrated are arrests among citizenship countries?**
+
+**Pairing:** Who (citizenship) × How much (arrests). **Move:** rescale each country's count to a share of all arrests.
+**Prediction:** I expect a handful of countries (Mexico, Guatemala, Honduras) to make up more than half of all arrests.
+>>>malloy
+# bar_chart
+run: arrests -> {
+  group_by: citizenship
+  aggregate: share_of_arrests
+  order_by: share_of_arrests desc
+  limit: 10
+}
+>>>markdown
+**What I found:** [The top country accounts for __% of all arrests, and the top 3 together for about __%. This (does / doesn't) match my prediction.]
+>>>markdown
+**B. Is the share of women among people arrested changing over time?**
+
+**Pairing:** Kind (gender) × When (month). **Move:** contrast. Track whether the gap between men and women is growing or shrinking.
+**Prediction:** I expect women to stay a small, steady share of arrests, around 10–15%.
+>>>malloy
+# line_chart
+run: arrests -> {
+  group_by: arrest_month
+  aggregate: pct_female
+  order_by: arrest_month
+}
+>>>markdown
+**What I found:** [The share of women went from about __% to __%. It (stayed flat / rose / fell), and the biggest change was around ____.]
+>>>markdown
+**C. Which nationalities are over-represented in Texas arrests compared with the whole country?**
+
+**Pairing:** Who (citizenship) × Where (state). **Move:** over-index, Texas's share divided by the national share. A value of 2.0 means a country makes up twice as large a share of arrests in Texas as nationally.
+**Prediction:** I expect Mexico and the Central American countries to over-index in Texas, because it's a border state.
+>>>malloy
+run: arrests -> {
+  group_by: citizenship
+  aggregate: texas_count, texas_share, share_of_arrests, over_index
+  having: texas_count > 500
+  order_by: over_index desc
+  limit: 10
+}
+>>>markdown
+**What I found:** [The most over-represented country in Texas is ____, with an over-index of __. I (was / wasn't) surprised that ____.]
+>>>markdown
+**D. When did each type of arrest peak?**
+
+**Pairing:** Kind (arrest method) × When (month). **Move:** spotlight the peak, the single busiest month for each method.
+**Prediction:** I expect all arrest methods to peak in the same recent month, if enforcement increased across the board.
+>>>malloy
+run: arrests -> {
+  group_by: arrest_method
+  aggregate: arrest_count
+  nest: peak_month is {
+    group_by: arrest_month
+    aggregate: arrest_count
+    order_by: arrest_count desc
+    limit: 1
+  }
+  order_by: arrest_count desc
+}
+>>>markdown
+**What I found:** [Most methods peaked in ____, but ____ peaked in ____. This (does / doesn't) match my prediction, which suggests ____.]
+>>>markdown
+**STEP 9** -- source query is changing one more time

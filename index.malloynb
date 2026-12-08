@@ -1,0 +1,6 @@
+>>>markdown
+# malloy assingment number 5
+>>>malloy
+import "datasets/ice_arrests/arrests.malloy"
+>>>malloy
+run: arrests -> { aggregate: arrest_count }

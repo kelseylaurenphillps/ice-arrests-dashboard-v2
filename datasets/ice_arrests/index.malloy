@@ -1,0 +1,5 @@
+##! experimental.givens
+##" ICE arrests from the Deportation Data Project (UC Berkeley Law), one row per arrest, duplicates removed, with two models predicting which arrested people will be removed from the U.S.
+import "arrests.malloy"
+
+export { arrests }

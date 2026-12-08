@@ -1,0 +1,5 @@
+node_modules/
+.claude/settings.local.json
+
+# Data is read from Hugging Face; keep local Parquet copies out of the repo
+*.parquet
