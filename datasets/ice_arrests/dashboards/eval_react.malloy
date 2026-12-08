@@ -1,0 +1,43 @@
+##! experimental.givens
+import "../arrests.malloy"
+
+// Recall by criminality, Model A (final order) vs. Model B (final order OR
+// custodial arrest), evaluation set only. Every number the page shows is
+// computed here; the component only formats and draws.
+
+#" Recall by criminality: what share of people later removed does each model flag? Model A (final order) vs. Model B (final order OR custodial arrest), evaluation set only.
+# artifact { title="Recall by criminality: React" }
+query: recall_by_criminality is arrests -> {
+  where:
+    area ~ $AREA,
+    citizenship ~ $COUNTRIES,
+    criminality ~ $CRIMINALITY
+  group_by: criminality
+  aggregate:
+    eval_departed_count
+    model_a_recall
+    model_b_recall
+    model_a_missed
+    model_b_missed
+    # percent
+    recall_gain is model_b_recall - model_a_recall
+    // The same gap in percentage points (15.8 = 15.8 pts), for tooltips
+    # number="+0.0;-0.0"
+    recall_gain_pts is (model_b_recall - model_a_recall) * 100
+    # number="+#,##0;-#,##0"
+    people_gained is model_a_missed - model_b_missed
+    // For the tooltip rank ("1st of 3 categories") and the action title
+    # number="#,##0"
+    category_count is all(count(criminality))
+    # percent
+    overall_model_a_recall is all(model_a_recall)
+    # percent
+    overall_model_b_recall is all(model_b_recall)
+    # percent
+    overall_recall_gain is all(model_b_recall) - all(model_a_recall)
+    # number="+#,##0;-#,##0"
+    total_people_gained is all(model_a_missed - model_b_missed)
+  calculate:
+    gain_rank is rank()
+  order_by: recall_gain desc
+}

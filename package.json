@@ -1,0 +1,27 @@
+{
+  "name": "malloy-practice-4",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kelseylaurenphillps/ice-arrests-dashboard-v2.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/kelseylaurenphillps/ice-arrests-dashboard-v2/issues"
+  },
+  "homepage": "https://github.com/kelseylaurenphillps/ice-arrests-dashboard-v2#readme",
+  "dependencies": {
+    "plotly.js-dist-min": "^4.3.1"
+  }
+}
