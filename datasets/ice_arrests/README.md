@@ -28,6 +28,25 @@ Each menu's options come from a `suggest` query, and the country and area lists 
 
 KPI tiles: total arrests, % with a final removal order, % who departed, and average age.
 
+## Model Evaluation dashboard
+`dashboards/model_eval.malloy` (with `model_eval.jsx`) compares two rules a legal-aid organization could use to decide which arrested people to prioritize:
+
+- **Model A:** flag the arrest if the person already has a final order of removal.
+- **Model B:** flag the arrest if the person has a final order **or** was a custodial arrest.
+
+It only counts the evaluation set: arrests before 2026 with a known final-order value. KPI cards show precision, recall, F1 and missed removals for each model, plus the B-minus-A gap, each with a plain-English sentence underneath. A short "Which mistake costs more?" note explains the trade-off between the two models. Charts break recall down by criminality and by the top 10 areas of responsibility. Menus: area, countries, criminality and age group.
+
+## Recall by criminality: three chart versions
+The same chart, Model A vs. Model B recall by criminality, is built three ways from one shared Malloy query. This lets you compare the charting tools side by side:
+
+| Dashboard | Files | Charting tool |
+|---|---|---|
+| Recall by criminality: Vega-Lite | `dashboards/eval_vega.malloy`, `eval_vega.jsx` | Vega-Lite spec |
+| Recall by criminality: React | `dashboards/eval_react.malloy`, `eval_react.jsx` | Hand-built React (HTML/CSS bars) |
+| Recall by criminality: Plotly | `dashboards/eval_plotly.malloy`, `eval_plotly.jsx` | Plotly.js |
+
+All three have the area, countries and criminality menus, grouped bars on a 0–100% axis, a takeaway title that follows the filters, and a comparison tooltip. Every number is computed in Malloy, and the components only format and draw it.
+
 ## Checking the numbers
 With no filters, the dashboard's Arrests tile shows 886,369. That matches `run: arrests -> { aggregate: arrest_count }` in my notebook.
 
